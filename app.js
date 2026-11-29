@@ -1026,27 +1026,134 @@ function gestureLabel(g) {
     none: '捏合下一步/下一张 · 握拳聚合 · 张掌散开',
   })[g] || '等待手势';
 }
+
+const gestureState = {
+  frameBuffer: [],
+  confirmedGesture: 'none',
+  confirmProgress: 0,
+  requiredFrames: 3,
+  lastActionTime: { fist: 0, open: 0, pinch: 0 },
+  cooldown: 480,
+  smoothX: 0.5,
+  smoothY: 0.5,
+  smoothAlpha: 0.3,
+  fpsHistory: [],
+  lastFrameTime: 0
+}
+
+window.__gestureDebug = {
+  rawGesture: 'none',
+  confirmProgress: 0,
+  confirmedGesture: 'none',
+  fps: 0
+}
+
+function getPalmWidth(lm) {
+  const dx = lm[5].x - lm[17].x
+  const dy = lm[5].y - lm[17].y
+  return Math.sqrt(dx * dx + dy * dy)
+}
+
 function classifyHand(lm) {
-  const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) < .055;
-  if (pinch) return 'pinch';
-  const up = [8, 12, 16, 20].map((tip, i) => lm[tip].y < lm[[6, 10, 14, 18][i]].y - .015);
-  const count = up.filter(Boolean).length;
-  if (count >= 4) return 'open';
-  if (count <= 1) return 'fist';
-  return 'point';
+  const palmWidth = getPalmWidth(lm)
+  if (palmWidth < 0.02) return 'none'
+  
+  // 捏合：拇指指尖和食指指尖距离 < 0.6 倍掌宽
+  const thumbTip = lm[4]
+  const indexTip = lm[8]
+  const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y)
+  if (pinchDist < palmWidth * 0.6) return 'pinch'
+  
+  // 计算每根手指是否伸展：tip 到腕部的距离 vs pip 到腕部的距离
+  const wrist = lm[0]
+  const fingers = [
+    { tip: lm[8], pip: lm[6] },   // 食指
+    { tip: lm[12], pip: lm[10] }, // 中指
+    { tip: lm[16], pip: lm[14] }, // 无名指
+    { tip: lm[20], pip: lm[18] }  // 小指
+  ]
+  
+  let extendedCount = 0
+  for (const finger of fingers) {
+    const tipDist = Math.hypot(finger.tip.x - wrist.x, finger.tip.y - wrist.y)
+    const pipDist = Math.hypot(finger.pip.x - wrist.x, finger.pip.y - wrist.y)
+    if (tipDist > pipDist * 1.15) extendedCount++
+  }
+  
+  if (extendedCount >= 4) return 'open'
+  if (extendedCount <= 1) return 'fist'
+  return 'point'
 }
+
+function updateGestureBuffer(rawGesture) {
+  const now = performance.now()
+  
+  // 更新 FPS
+  if (gestureState.lastFrameTime > 0) {
+    const delta = now - gestureState.lastFrameTime
+    gestureState.fpsHistory.push(1000 / delta)
+    if (gestureState.fpsHistory.length > 30) gestureState.fpsHistory.shift()
+  }
+  gestureState.lastFrameTime = now
+  window.__gestureDebug.fps = Math.round(gestureState.fpsHistory.reduce((a, b) => a + b, 0) / gestureState.fpsHistory.length)
+  
+  window.__gestureDebug.rawGesture = rawGesture
+  
+  gestureState.frameBuffer.push(rawGesture)
+  if (gestureState.frameBuffer.length > gestureState.requiredFrames) {
+    gestureState.frameBuffer.shift()
+  }
+  
+  if (gestureState.frameBuffer.length < gestureState.requiredFrames) {
+    gestureState.confirmProgress = gestureState.frameBuffer.length / gestureState.requiredFrames
+    window.__gestureDebug.confirmProgress = gestureState.confirmProgress
+    return gestureState.confirmedGesture
+  }
+  
+  // 检查是否所有帧一致
+  const allSame = gestureState.frameBuffer.every(g => g === gestureState.frameBuffer[0])
+  if (allSame && gestureState.frameBuffer[0] !== gestureState.confirmedGesture) {
+    gestureState.confirmedGesture = gestureState.frameBuffer[0]
+    gestureState.confirmProgress = 1
+  } else if (!allSame) {
+    gestureState.confirmProgress = 0
+  }
+  
+  window.__gestureDebug.confirmProgress = gestureState.confirmProgress
+  window.__gestureDebug.confirmedGesture = gestureState.confirmedGesture
+  
+  return gestureState.confirmedGesture
+}
+
 function actOnGesture(g) {
-  const now = performance.now();
-  if (g === state.gesture) return;
-  state.gesture = g;
-  setGestureText(gestureLabel(g));
-  $('#previewStatus').textContent = `识别到${g === 'open' ? '张掌' : g === 'fist' ? '握拳' : g === 'pinch' ? '捏合' : '手势'}`;
-  if (now - lastGestureAction < 480) return;
-  if (g === 'fist') { cancelPlayback(); gatherParticles(); }
-  if (g === 'open') { cancelPlayback(); scatterParticles(); }
-  if (g === 'pinch') advanceScene();
-  lastGestureAction = now;
+  const now = performance.now()
+  
+  if (g === state.gesture) return
+  state.gesture = g
+  setGestureText(gestureLabel(g))
+  
+  const gestureNameCN = { open: '张掌', fist: '握拳', pinch: '捏合', point: '手势', none: '手势' }
+  $('#previewStatus').textContent = g === 'none' ? '等待手势' : `识别到${gestureNameCN[g]}`
+  
+  // 按手势分别检查冷却
+  if (now - gestureState.lastActionTime[g] < gestureState.cooldown) return
+  
+  if (g === 'fist') {
+    cancelPlayback()
+    gatherParticles()
+    gestureState.lastActionTime.fist = now
+  }
+  if (g === 'open') {
+    cancelPlayback()
+    scatterParticles()
+    gestureState.lastActionTime.open = now
+  }
+  if (g === 'pinch') {
+    advanceScene()
+    gestureState.lastActionTime.pinch = now
+  }
 }
+
 function drawHand(lm) {
   const rect = video.getBoundingClientRect();
   overlay.width = Math.max(1, Math.round(rect.width * devicePixelRatio));
@@ -1064,6 +1171,7 @@ function drawHand(lm) {
     ctx.beginPath(); ctx.moveTo(lm[a].x * sx, lm[a].y * sy); ctx.lineTo(lm[b].x * sx, lm[b].y * sy); ctx.stroke();
   }
 }
+
 function gestureLoop() {
   if (state.cameraOn && handLandmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
@@ -1073,16 +1181,30 @@ function gestureLoop() {
       drawHand(hand);
       if (hand) {
         state.handSeen = true;
-        const g = classifyHand(hand);
-        state.handX = hand[9].x;
-        state.handY = hand[9].y;
-        actOnGesture(g);
+        const rawGesture = classifyHand(hand);
+        const confirmedGesture = updateGestureBuffer(rawGesture);
+        
+        // 一阶低通滤波平滑手部位置
+        const targetX = hand[9].x
+        const targetY = hand[9].y
+        gestureState.smoothX += (targetX - gestureState.smoothX) * gestureState.smoothAlpha
+        gestureState.smoothY += (targetY - gestureState.smoothY) * gestureState.smoothAlpha
+        state.handX = gestureState.smoothX
+        state.handY = gestureState.smoothY
+        
+        actOnGesture(confirmedGesture);
       } else {
         state.handSeen = false;
+        gestureState.frameBuffer = []
+        gestureState.confirmedGesture = 'none'
+        gestureState.confirmProgress = 0
         state.gesture = 'none';
         $('#previewStatus').textContent = '等待手势';
         setGestureText(gestureLabel('none'));
         drawHand(null);
+        window.__gestureDebug.rawGesture = 'none'
+        window.__gestureDebug.confirmProgress = 0
+        window.__gestureDebug.confirmedGesture = 'none'
       }
     } catch (e) { console.warn('Hand tracking frame failed:', e); }
   }
@@ -1096,7 +1218,7 @@ async function startCamera() {
   $('#cameraLabel').textContent = '请求摄像头…';
   try {
     let cameraTimedOut = false;
-    const cameraRequest = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }).then(nextStream => {
+    const cameraRequest = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }).then(nextStream => {
       if (cameraTimedOut) {
         nextStream.getTracks().forEach(track => track.stop());
         throw new DOMException('Camera request timed out', 'TimeoutError');
@@ -1120,7 +1242,7 @@ async function startCamera() {
     const vision = await import('@mediapipe/tasks-vision');
     const fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm');
     const modelAssetPath = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-    handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath, delegate: 'CPU' }, runningMode: 'VIDEO', numHands: 1 });
+    handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath, delegate: 'CPU' }, runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.7, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6 });
 
     state.cameraOn = true;
     scatterParticles(true);
