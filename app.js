@@ -135,6 +135,9 @@ const treeDecorations = [];
 world.add(tree);
 const HEIGHT = 11.7;
 const MAX_R = 3.7;
+const orbitTarget = new THREE.Vector3();
+const orbitBlend = new THREE.Vector3();
+const focusScale = new THREE.Vector3();
 const PARTICLES = 33000;
 const home = new Float32Array(PARTICLES * 3);
 const scatter = new Float32Array(PARTICLES * 3);
@@ -1499,29 +1502,38 @@ function animate() {
     const focus = state.photoFocus && i === state.selectedPhoto;
     p.renderOrder = focus ? 20 : 0;
     const portrait = window.innerWidth / window.innerHeight < .8;
+    const inOrbit = state.photoOrbit && !focus;
     let targetPos;
-    const orbitT = state.photoOrbitProgress;
-    const orbitEase = orbitT < .5
-      ? 2 * orbitT * orbitT
-      : 1 - Math.pow(-2 * orbitT + 2, 2) / 2;
-    const orbitWeight = Math.sin(orbitEase * Math.PI);
-    if (state.photoOrbit && !focus) {
-      const a = (i / photoObjects.length) * Math.PI * 2 + orbitEase * Math.PI * 2;
-      const r = 2.8 + orbitWeight * 1.2;
-      targetPos = p.userData.basePosition.clone().lerp(new THREE.Vector3(
-        Math.sin(a) * r,
-        p.userData.basePosition.y + orbitWeight * .8,
-        Math.cos(a) * r
-      ), orbitWeight);
+    let targetScale;
+    let lift = 0;
+    if (inOrbit) {
+      const offset = i / photoObjects.length;
+      const stagger = offset * .15;
+      const localT = Math.min(1, Math.max(0, (state.photoOrbitProgress - stagger) / (1 - stagger)));
+      const sweep = localT < .5
+        ? 2 * localT * localT
+        : 1 - Math.pow(-2 * localT + 2, 2) / 2;
+      lift = Math.sin(localT * Math.PI);
+      const a = offset * Math.PI * 2 + sweep * Math.PI * 2;
+      const r = 2.6 + Math.sin(offset * 11) * .55 + lift * 1.35;
+      const y = p.userData.basePosition.y + lift * (1.1 + Math.cos(offset * 5) * .45);
+      orbitTarget.set(Math.sin(a) * r, Math.max(-4.2, Math.min(6.2, y)), Math.cos(a) * r);
+      orbitBlend.copy(p.userData.basePosition).lerp(orbitTarget, lift);
+      targetPos = orbitBlend;
+      p.material.opacity = .98 - lift * .12;
     } else {
       targetPos = focus
-        ? new THREE.Vector3(portrait ? 1.15 / tree.scale.x : -4.1, portrait ? -2.75 : .2, 5.2)
+        ? orbitTarget.set(portrait ? 1.15 / tree.scale.x : -4.1, portrait ? -2.75 : .2, 5.2)
         : p.userData.basePosition;
+      p.material.opacity += (p.userData.targetOpacity - p.material.opacity) * (1 - Math.exp(-delta * 6));
     }
     p.position.lerp(targetPos, 1 - Math.exp(-delta * (focus ? 5.5 : 6)));
-    const targetScale = focus
-      ? new THREE.Vector3(portrait ? 2.65 / tree.scale.x : 3.3, portrait ? 3.3 / tree.scale.y : 4.12, 1)
-      : p.userData.baseScale;
+    if (focus) {
+      targetScale = focusScale.set(portrait ? 2.65 / tree.scale.x : 3.3, portrait ? 3.3 / tree.scale.y : 4.12, 1);
+    } else {
+      targetScale = focusScale.copy(p.userData.baseScale);
+      if (inOrbit) targetScale.multiplyScalar(1 - lift * .2);
+    }
     p.scale.lerp(targetScale, 1 - Math.exp(-delta * 6));
     p.material.rotation = focus ? 0 : Math.sin(time * .7 + i) * .025;
   }
