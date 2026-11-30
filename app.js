@@ -20,7 +20,7 @@ scene.add(world);
 
 const poseName = new URLSearchParams(location.search).get('pose');
 const posePreview = ['blessing', 'heart'].includes(poseName);
-const state = { spread: 1, spreadTarget: 1, textProgress: 0, fireworkProgress: 1, charmPhase: 'scattered', treeRevealFromHeart: false, photoFocus: false, selectedPhoto: 0, gesture: 'none', cameraOn: false, handX: .5, handY: .5, handSeen: false, dragging: false, pointerMoved: false };
+const state = { spread: 1, spreadTarget: 1, textProgress: 0, fireworkProgress: 1, charmPhase: 'scattered', treeRevealFromHeart: false, photoFocus: false, selectedPhoto: 0, gesture: 'none', cameraOn: false, handX: .5, handY: .5, handSeen: false, dragging: false, pointerMoved: false, photoOrbit: false, photoOrbitProgress: 0 };
 let textAnchorX = 0;
 let handLandmarker = null;
 let stream = null;
@@ -1022,8 +1022,8 @@ function gestureLabel(g) {
     fist: '握拳 · 聚合成树',
     open: '张掌 · 释放粒子雾',
     pinch: state.charmPhase === 'tree' ? '捏合 · 下一张照片' : '捏合 · 下一步',
-    point: '只识别动作 · 不推进演出',
-    none: '捏合下一步/下一张 · 握拳聚合 · 张掌散开',
+    point: '指向 · 照片环绕一圈',
+    none: '捏合下一步 · 握拳聚合 · 张掌散开 · 指向环游',
   })[g] || '等待手势';
 }
 
@@ -1032,7 +1032,7 @@ const gestureState = {
   confirmedGesture: 'none',
   confirmProgress: 0,
   requiredFrames: 3,
-  lastActionTime: { fist: 0, open: 0, pinch: 0 },
+  lastActionTime: { fist: 0, open: 0, pinch: 0, point: 0 },
   cooldown: 480,
   smoothX: 0.5,
   smoothY: 0.5,
@@ -1132,7 +1132,7 @@ function actOnGesture(g) {
   state.gesture = g
   setGestureText(gestureLabel(g))
   
-  const gestureNameCN = { open: '张掌', fist: '握拳', pinch: '捏合', point: '手势', none: '手势' }
+  const gestureNameCN = { open: '张掌', fist: '握拳', pinch: '捏合', point: '指向', none: '手势' }
   $('#previewStatus').textContent = g === 'none' ? '等待手势' : `识别到${gestureNameCN[g]}`
   
   // 按手势分别检查冷却
@@ -1151,6 +1151,13 @@ function actOnGesture(g) {
   if (g === 'pinch') {
     advanceScene()
     gestureState.lastActionTime.pinch = now
+  }
+  if (g === 'point') {
+    if (!state.photoOrbit) {
+      state.photoOrbit = true
+      state.photoOrbitProgress = 0
+      gestureState.lastActionTime.point = now
+    }
   }
 }
 
@@ -1479,15 +1486,38 @@ function animate() {
   for (let i = 0; i < presents.length; i++) {
     presents[i].rotation.y = Math.sin(time * .32 + i * 1.7) * .045;
   }
+  if (state.photoOrbit) {
+    state.photoOrbitProgress += delta * .28;
+    if (state.photoOrbitProgress >= 1) {
+      state.photoOrbit = false;
+      state.photoOrbitProgress = 0;
+    }
+  }
   for (let i = 0; i < photoObjects.length; i++) {
     const p = photoObjects[i];
     p.visible = photosVisible;
     const focus = state.photoFocus && i === state.selectedPhoto;
     p.renderOrder = focus ? 20 : 0;
     const portrait = window.innerWidth / window.innerHeight < .8;
-    const targetPos = focus
-      ? new THREE.Vector3(portrait ? 1.15 / tree.scale.x : -4.1, portrait ? -2.75 : .2, 5.2)
-      : p.userData.basePosition;
+    let targetPos;
+    const orbitT = state.photoOrbitProgress;
+    const orbitEase = orbitT < .5
+      ? 2 * orbitT * orbitT
+      : 1 - Math.pow(-2 * orbitT + 2, 2) / 2;
+    const orbitWeight = Math.sin(orbitEase * Math.PI);
+    if (state.photoOrbit && !focus) {
+      const a = (i / photoObjects.length) * Math.PI * 2 + orbitEase * Math.PI * 2;
+      const r = 2.8 + orbitWeight * 1.2;
+      targetPos = p.userData.basePosition.clone().lerp(new THREE.Vector3(
+        Math.sin(a) * r,
+        p.userData.basePosition.y + orbitWeight * .8,
+        Math.cos(a) * r
+      ), orbitWeight);
+    } else {
+      targetPos = focus
+        ? new THREE.Vector3(portrait ? 1.15 / tree.scale.x : -4.1, portrait ? -2.75 : .2, 5.2)
+        : p.userData.basePosition;
+    }
     p.position.lerp(targetPos, 1 - Math.exp(-delta * (focus ? 5.5 : 6)));
     const targetScale = focus
       ? new THREE.Vector3(portrait ? 2.65 / tree.scale.x : 3.3, portrait ? 3.3 / tree.scale.y : 4.12, 1)

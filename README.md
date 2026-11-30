@@ -29,3 +29,15 @@ python3 -m http.server 4173
 - 摄像头分辨率 640×480 → 1280×720，检测置信度 0.7 / 跟踪 0.6。
 
 改动前的备份：`/tmp/app.js.bak`。测试时打开控制台看 `window.__gestureDebug`。
+
+## 照片环绕（2026-11-30）
+
+新增手势 **point（单指指向）**：伸出食指，照片会飞出环绕树一圈（约 3.6 秒）后自动归位。
+用于短片 8–12 秒那一拍的「形态变」。
+
+- 状态：`state.photoOrbit` / `state.photoOrbitProgress`
+- 触发：`actOnGesture` 的 `point` 分支（有独立冷却，不抢 pinch）
+- 动画：`animate` 里照片循环内，半径 2.8→4.0 呼吸、按照片序号均匀分布角度，缓入缓出，`sin` 权重保证首尾都回 basePosition
+- 某张照片处于聚焦放大状态时会跳过这圈（避免打架）
+
+方案由 claude-opus-5-5 出，补丁、验收、跑通由阿枢落地。`node --check` 通过。
