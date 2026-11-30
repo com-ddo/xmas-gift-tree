@@ -675,11 +675,12 @@ function makeCardTexture(image, label) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 640;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ead7b8';
-  roundRect(ctx, 7, 7, 498, 626, 22);
+  // 深色相框 + 细金边，跟树上的灯色统一，不再是一张亮白的拍立得贴纸
+  ctx.fillStyle = 'rgba(20, 15, 11, .94)';
+  roundRect(ctx, 6, 6, 500, 628, 12);
   ctx.fill();
-  ctx.strokeStyle = '#c49b5b'; ctx.lineWidth = 5;
-  roundRect(ctx, 10, 10, 492, 620, 20); ctx.stroke();
+  ctx.strokeStyle = 'rgba(201, 164, 96, .85)'; ctx.lineWidth = 2.5;
+  roundRect(ctx, 11, 11, 490, 618, 9); ctx.stroke();
   const x = 28, y = 28, w = 456, h = 520;
   const scale = Math.max(w / image.width, h / image.height);
   const sw = w / scale, sh = h / scale;
@@ -690,11 +691,11 @@ function makeCardTexture(image, label) {
   const veil = ctx.createLinearGradient(0, 460, 0, 552);
   veil.addColorStop(0, 'rgba(36,22,15,0)'); veil.addColorStop(1, 'rgba(36,22,15,.3)');
   ctx.fillStyle = veil; ctx.fillRect(x, 450, w, 100);
-  ctx.fillStyle = '#75522b'; ctx.font = '600 22px Georgia, serif'; ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(201, 164, 96, .92)'; ctx.font = '600 21px Georgia, serif'; ctx.textAlign = 'center';
   const caption = (label || 'OUR MEMORY').toUpperCase().slice(0, 23);
   ctx.fillText(caption, 256, 594);
-  for (const px of [23, 489]) {
-    ctx.beginPath(); ctx.arc(px, 320, 5, 0, Math.PI * 2); ctx.fillStyle = '#967044'; ctx.fill();
+  for (const px of [19, 493]) {
+    ctx.beginPath(); ctx.arc(px, 320, 3.2, 0, Math.PI * 2); ctx.fillStyle = 'rgba(201, 164, 96, .7)'; ctx.fill();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -716,7 +717,7 @@ function createPhotoObject(image, name, id, blob) {
   const a = -1.15 + (photoObjects.length % 5) * .5;
   const r = MAX_R * (1 - t) * .88;
   sprite.position.set(Math.sin(a) * r, (t - .5) * HEIGHT, Math.cos(a) * r + .28);
-  sprite.userData = { photoId: id, basePosition: sprite.position.clone(), baseScale: sprite.scale.clone(), selected: false, targetOpacity: .98, name };
+  sprite.userData = { photoId: id, basePosition: sprite.position.clone(), baseScale: sprite.scale.clone(), selected: false, targetOpacity: .98, name, beltT: ((id * 7919) % 13) / 12 * .84 + .08 };
   tree.add(sprite);
   photoObjects.push(sprite);
   memories.push({ id, name, blob });
@@ -793,8 +794,8 @@ function tickPhotos(dt, time, photosVisible) {
     const h = beltEase((k - .55) / .45);
     const lift = Math.sin(Math.PI * k);
     // 照片挂在锥面上，不是浮在树外的圆柱上：越靠树尖半径越小、相框也越小
-    const tt = Math.max(.08, Math.min(.95, d.basePosition.y / HEIGHT + .5));
-    const cone = MAX_R * (1 - tt) * .96 + .34;
+    const tt = Math.max(.08, Math.min(.95, d.beltT != null ? d.beltT : d.basePosition.y / HEIGHT + .5));
+    const cone = (MAX_R * (1 - tt) * .96 + .34) * (portrait ? .80 : 1);
     const r = cone + .22 + .16 * Math.hypot(s.x, s.y) + .42 * lift;
     const bx = r * Math.cos(b);
     const bz = r * Math.sin(b);
@@ -810,7 +811,7 @@ function tickPhotos(dt, time, photosVisible) {
     const sizeK = .52 + .48 * (1 - tt);           // 树上小、树下大
     const sx = s.x * sizeK, sy = s.y * sizeK;
     p.scale.set(sx + (fw - sx) * zoom, sy + (fh - sy) * zoom, s.z);
-    const face = align < .3 ? 1 : beltEase((Math.cos(b - front) - .10) / .40);
+    const face = align < .3 ? 1 : beltEase((Math.cos(b - front) - .48) / .34);
     const dim = photoBelt.shown < 0 || active ? 1 : .082 + .918 * beltEase(k);
     p.material.opacity = .98 * face * dim;
     p.renderOrder = active ? 32 : k > 0 ? 31 : 10;
