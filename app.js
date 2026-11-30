@@ -277,11 +277,16 @@ const pointMaterial = new THREE.ShaderMaterial({
     attribute vec3 color;
     varying vec3 vColor;
     varying float vDepth;
+    varying float vHeight;
+    varying float vRadial;
     uniform float uPixelRatio;
     void main() {
       vColor = color;
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       float dist = -mv.z;
+      // 高度归一化（树高 11.7）与到中轴的距离，用来做明暗节奏
+      vHeight = clamp((position.y + 5.85) / 11.7, 0.0, 1.0);
+      vRadial = clamp(length(position.xz) / 3.9, 0.0, 1.0);
       // 正交相机没有透视，用与相机的距离伪造近大远小（相机 z=30，树半径 3.7）
       vDepth = clamp((34.0 - dist) / 7.6, 0.0, 1.0);
       float depthScale = 0.42 + vDepth * 0.95;
@@ -294,11 +299,16 @@ const pointMaterial = new THREE.ShaderMaterial({
     uniform float uOpacity;
     varying vec3 vColor;
     varying float vDepth;
+    varying float vHeight;
+    varying float vRadial;
     void main() {
       vec4 tex = texture2D(uMap, gl_PointCoord);
-      float b = 0.78 + vDepth * 0.52;
+      // 顶亮底沉：越往上越被星星照亮；外缘比内芯略亮，做出体积
+      float lit = 0.46 + 0.78 * pow(vHeight, 1.25);
+      float rim = 0.86 + 0.30 * vRadial;
+      float b = (0.70 + vDepth * 0.46) * lit * rim;
       vec3 col = vColor * b;
-      gl_FragColor = vec4(col, tex.a * uOpacity * (0.74 + vDepth * 0.26));
+      gl_FragColor = vec4(col, tex.a * uOpacity * (0.62 + vDepth * 0.30) * (0.72 + 0.28 * vHeight));
     }
   `,
   transparent: true,
@@ -697,8 +707,9 @@ function roundRect(ctx, x, y, w, h, r) {
 
 function createPhotoObject(image, name, id, blob) {
   const tex = makeCardTexture(image, name.replace(/\.[^.]+$/, ''));
-  const material = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: .98, depthTest: false, depthWrite: false });
-  const sprite = new THREE.Sprite(material);
+  const material = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: .98, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  const sprite = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+  sprite.rotation.order = 'YXZ';
   const scale = window.innerWidth / window.innerHeight < .8 ? .68 : .76;
   sprite.scale.set(scale * .79, scale, 1);
   const t = .16 + (photoObjects.length % 9) / 10;
@@ -774,29 +785,40 @@ function tickPhotos(dt, time, photosVisible) {
     const active = i === photoBelt.shown;
     p.visible = photosVisible;
     const k = d.beltK = Math.max(0, Math.min(1, (d.beltK || 0) + dt * (active ? 1 / .92 : -1 / .72)));
-    const a = beltSlot(i, n);
+    // 每张照片在槽位附近轻轻摆动，避免整圈像传送带一样机械平移
+    const sway = Math.sin(time * .34 + i * 1.73) * .085 + Math.sin(time * .21 + i * .91) * .05;
+    const a = beltSlot(i, n) + sway * align;
     const f = front + Math.PI * 2 * (d.beltTurn || 0);
     const b = a + (f - a) * beltEase(k / .72);
     const h = beltEase((k - .55) / .45);
     const lift = Math.sin(Math.PI * k);
-    const r = MAX_R + .5 * Math.hypot(s.x, s.y) + .18 + .48 * lift;
+    // 照片挂在锥面上，不是浮在树外的圆柱上：越靠树尖半径越小、相框也越小
+    const tt = Math.max(.08, Math.min(.95, d.basePosition.y / HEIGHT + .5));
+    const cone = MAX_R * (1 - tt) * .96 + .34;
+    const r = cone + .22 + .16 * Math.hypot(s.x, s.y) + .42 * lift;
     const bx = r * Math.cos(b);
     const bz = r * Math.sin(b);
     const px = d.basePosition.x + (bx - d.basePosition.x) * align;
     const pz = d.basePosition.z + (bz - d.basePosition.z) * align;
-    const py = d.basePosition.y + .38 * lift * align;
+    const py = d.basePosition.y + .30 * lift * align;
     p.position.set(
       (1 - h) * px + h * (fx * cw - fz * sw),
       (1 - h) * py + h * fy,
       (1 - h) * pz + h * (fx * sw + fz * cw)
     );
     const zoom = beltEase((k - .22) / .78);
-    p.scale.set(s.x + (fw - s.x) * zoom, s.y + (fh - s.y) * zoom, s.z);
-    const face = align < .3 ? 1 : beltEase((Math.cos(b - front) + .18) / .46);
+    const sizeK = .52 + .48 * (1 - tt);           // 树上小、树下大
+    const sx = s.x * sizeK, sy = s.y * sizeK;
+    p.scale.set(sx + (fw - sx) * zoom, sy + (fh - sy) * zoom, s.z);
+    const face = align < .3 ? 1 : beltEase((Math.cos(b - front) - .10) / .40);
     const dim = photoBelt.shown < 0 || active ? 1 : .082 + .918 * beltEase(k);
     p.material.opacity = .98 * face * dim;
     p.renderOrder = active ? 32 : k > 0 ? 31 : 10;
-    p.material.rotation = active ? 0 : Math.sin(time * .7 + i) * .025;
+    // 不是永远正对镜头的贴纸：主要贴着树的法线，只朝相机偏一部分，转到侧面会自然变窄
+    const normalYaw = Math.PI / 2 - b;
+    const wantYaw = Math.atan2(Math.sin(normalYaw), Math.cos(normalYaw));
+    p.rotation.y = active ? 0 : wantYaw * .58;
+    p.rotation.z = active ? 0 : Math.sin(time * .7 + i) * .025;
   }
 }
 function focusPhoto(index = state.selectedPhoto) {
