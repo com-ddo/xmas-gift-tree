@@ -19,6 +19,7 @@ const world = new THREE.Group();
 scene.add(world);
 
 const poseName = new URLSearchParams(location.search).get('pose');
+const phaseName = new URLSearchParams(location.search).get('phase');
 const posePreview = ['blessing', 'heart'].includes(poseName);
 const state = { spread: 1, spreadTarget: 1, textProgress: 0, fireworkProgress: 1, charmPhase: 'scattered', treeRevealFromHeart: false, photoFocus: false, selectedPhoto: 0, gesture: 'none', cameraOn: false, handX: .5, handY: .5, handSeen: false, dragging: false, pointerMoved: false, photoAlign: 0 };
 let textAnchorX = 0;
@@ -57,6 +58,7 @@ function resize() {
   camera.bottom = -viewH / 2;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
+  pointMaterial.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
   for (let i = 0; i < SNOW_COUNT; i++) {
     const j = i * 3;
     snowPositions[j] = camera.left + ((snowPhases[i] / (Math.PI * 2)) % 1) * (camera.right - camera.left);
@@ -151,7 +153,25 @@ const colors = new Float32Array(PARTICLES * 3);
 const phases = new Float32Array(PARTICLES);
 const sizes = new Float32Array(PARTICLES);
 const rand = mulberry32(20261225);
-const treeColors = [new THREE.Color('#1c5636'), new THREE.Color('#347c4b'), new THREE.Color('#75a562'), new THREE.Color('#d3ae56'), new THREE.Color('#f0e2b5')];
+const treeColors = [
+  new THREE.Color('#2f6b4f'), // 深松针
+  new THREE.Color('#478f66'), // 中层针叶
+  new THREE.Color('#5aa87b'), // 亮枝
+  new THREE.Color('#7cc196'), // 受光边
+  new THREE.Color('#9b8a68'), // 枝干
+  new THREE.Color('#c9a961'), // 暖金装饰
+  new THREE.Color('#efe2c9')  // 烛白
+];
+function pickTreeColor() {
+  const r = rand();
+  if (r < .34) return treeColors[0];
+  if (r < .62) return treeColors[1];
+  if (r < .80) return treeColors[2];
+  if (r < .92) return treeColors[3];
+  if (r < .96) return treeColors[4];
+  if (r < .99) return treeColors[5];
+  return treeColors[6];
+}
 
 const SNOW_COUNT = window.innerWidth < 760 ? 54 : 92;
 const snowPositions = new Float32Array(SNOW_COUNT * 3);
@@ -212,7 +232,7 @@ for (let i = 0; i < 20500; i++) {
   const radius = MAX_R * (1 - t) * Math.sqrt(rand());
   const branch = .15 * Math.sin(angle * 9 + t * 44) * t;
   const r = Math.max(.025, radius + branch);
-  const c = treeColors[Math.floor(rand() * treeColors.length)].clone().multiplyScalar(.68 + rand() * .48);
+  const c = pickTreeColor().clone().multiplyScalar(.62 + rand() * .52);
   setParticle(particleIndex++, Math.cos(angle) * r, (t - .5) * HEIGHT, Math.sin(angle) * r, c, .7 + rand() * 1.3);
 }
 for (let tier = 0; tier < 22; tier++) {
@@ -229,7 +249,7 @@ for (let tier = 0; tier < 22; tier++) {
       const x = Math.cos(a) * rr;
       const z = Math.sin(a) * rr;
       const y = (t - .5) * HEIGHT - droop + .045 * Math.sin(q * 8 + a) * radius;
-      const c = treeColors[(k + b + tier) % treeColors.length].clone().multiplyScalar(.72 + rand() * .52);
+      const c = pickTreeColor().clone().multiplyScalar(.70 + rand() * .56);
       setParticle(particleIndex++, x, y, z, c, .9 + rand() * 1.3);
     }
   }
@@ -237,7 +257,7 @@ for (let tier = 0; tier < 22; tier++) {
 for (; particleIndex < PARTICLES; particleIndex++) {
   const angle = rand() * Math.PI * 2;
   const r = Math.sqrt(rand()) * 2.25;
-  const c = treeColors[Math.floor(rand() * treeColors.length)].clone().multiplyScalar(.42 + rand() * .42);
+  const c = pickTreeColor().clone().multiplyScalar(.40 + rand() * .40);
   setParticle(particleIndex, Math.cos(angle) * r, -HEIGHT * .49 + rand() * .16, Math.sin(angle) * r, c, .6 + rand());
 }
 const particleGeo = new THREE.BufferGeometry();
@@ -245,7 +265,46 @@ const positionAttr = new THREE.BufferAttribute(current, 3);
 positionAttr.setUsage(THREE.DynamicDrawUsage);
 particleGeo.setAttribute('position', positionAttr);
 particleGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-const pointMaterial = new THREE.PointsMaterial({ size: 3.6, map: glowTexture, vertexColors: true, transparent: true, opacity: .91, depthWrite: false, sizeAttenuation: false, blending: THREE.AdditiveBlending });
+particleGeo.setAttribute('aSize', new THREE.Float32BufferAttribute(sizes, 1));
+const pointMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    uMap: { value: glowTexture },
+    uOpacity: { value: .95 },
+    uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+  },
+  vertexShader: `
+    attribute float aSize;
+    attribute vec3 color;
+    varying vec3 vColor;
+    varying float vDepth;
+    uniform float uPixelRatio;
+    void main() {
+      vColor = color;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      float dist = -mv.z;
+      // 正交相机没有透视，用与相机的距离伪造近大远小（相机 z=30，树半径 3.7）
+      vDepth = clamp((34.0 - dist) / 7.6, 0.0, 1.0);
+      float depthScale = 0.42 + vDepth * 0.95;
+      gl_PointSize = max(2.2, aSize * depthScale * 1.30 * uPixelRatio);
+      gl_Position = projectionMatrix * mv;
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D uMap;
+    uniform float uOpacity;
+    varying vec3 vColor;
+    varying float vDepth;
+    void main() {
+      vec4 tex = texture2D(uMap, gl_PointCoord);
+      float b = 0.78 + vDepth * 0.52;
+      vec3 col = vColor * b;
+      gl_FragColor = vec4(col, tex.a * uOpacity * (0.74 + vDepth * 0.26));
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.NormalBlending
+});
 const treePoints = new THREE.Points(particleGeo, pointMaterial);
 tree.add(treePoints);
 
@@ -388,7 +447,7 @@ const ribbonAttr = new THREE.BufferAttribute(ribbonCurrent, 3);
 ribbonAttr.setUsage(THREE.DynamicDrawUsage);
 ribbonGeo.setAttribute('position', ribbonAttr);
 ribbonGeo.setAttribute('color', new THREE.Float32BufferAttribute(ribbonColors, 3));
-const ribbonMaterial = new THREE.PointsMaterial({ size: 5.2, map: glowTexture, vertexColors: true, transparent: true, opacity: .88, depthWrite: false, sizeAttenuation: false, blending: THREE.AdditiveBlending });
+const ribbonMaterial = new THREE.PointsMaterial({ size: 2.9, map: glowTexture, vertexColors: true, transparent: true, opacity: .52, depthWrite: false, sizeAttenuation: false, blending: THREE.AdditiveBlending });
 const ribbonPoints = new THREE.Points(ribbonGeo, ribbonMaterial);
 ribbonPoints.renderOrder = 2;
 tree.add(ribbonPoints);
@@ -901,7 +960,7 @@ function scatterParticles(silent = false) {
   state.spreadTarget = 1;
   state.fireworkProgress = 1;
   textMaterial.opacity = 0;
-  pointMaterial.opacity = .91;
+  pointMaterial.uniforms.uOpacity.value = .91;
   dismissFocus();
   $('#bloomTree').setAttribute('aria-pressed', 'true');
   $('#gatherTree').setAttribute('aria-pressed', 'false');
@@ -918,7 +977,7 @@ function resetCharm() {
   state.spreadTarget = 0;
   state.fireworkProgress = 1;
   textMaterial.opacity = 0;
-  pointMaterial.opacity = .91;
+  pointMaterial.uniforms.uOpacity.value = .91;
   dismissFocus();
   applySpread(false);
   setGestureText(gestureLabel('none'));
@@ -1396,7 +1455,7 @@ function stopCamera() {
     state.textProgress = 0;
     state.fireworkProgress = 1;
     textMaterial.opacity = 0;
-    pointMaterial.opacity = .91;
+    pointMaterial.uniforms.uOpacity.value = .91;
     applySpread(false);
   }
   if (stream) stream.getTracks().forEach(t => t.stop());
@@ -1429,7 +1488,7 @@ function animate() {
   floor.rotation.y = Math.sin(time * .18) * .14;
   groundRoot.rotation.z = Math.sin(time * .09) * .018;
   groundMaterial.opacity = (.6 + .08 * Math.sin(time * .7)) * (1 - state.spread * .92);
-  ribbonMaterial.opacity = .77 + .13 * Math.sin(time * 1.7);
+  ribbonMaterial.opacity = .46 + .10 * Math.sin(time * 1.7);
   aura.material.opacity = .13 + .06 * pulse;
   const mix = state.spread;
   if (!playbackPaused && ['formingGreeting', 'formingHeart', 'formingTree'].includes(state.charmPhase)) {
@@ -1452,10 +1511,10 @@ function animate() {
     }
   }
   const morphEase = state.textProgress * state.textProgress * (3 - 2 * state.textProgress);
-  if (state.charmPhase === 'formingGreeting') pointMaterial.opacity = .91 * (1 - morphEase);
-  else if (['greeting', 'formingHeart', 'heart'].includes(state.charmPhase)) pointMaterial.opacity = .3;
-  else if (state.charmPhase === 'formingTree' && state.treeRevealFromHeart) pointMaterial.opacity = .91 * THREE.MathUtils.smoothstep(state.textProgress, .18, .3);
-  else pointMaterial.opacity = .91;
+  if (state.charmPhase === 'formingGreeting') pointMaterial.uniforms.uOpacity.value = .91 * (1 - morphEase);
+  else if (['greeting', 'formingHeart', 'heart'].includes(state.charmPhase)) pointMaterial.uniforms.uOpacity.value = .3;
+  else if (state.charmPhase === 'formingTree' && state.treeRevealFromHeart) pointMaterial.uniforms.uOpacity.value = .91 * THREE.MathUtils.smoothstep(state.textProgress, .18, .3);
+  else pointMaterial.uniforms.uOpacity.value = .91;
   const formationProgress = THREE.MathUtils.clamp(1 - state.spread, 0, 1);
   const treeDissolveDelay = state.treeRevealFromHeart ? .18 : 0;
   const treeFormationProgress = state.charmPhase === 'formingTree'
@@ -1473,7 +1532,7 @@ function animate() {
   $('#photoCount').style.opacity = photosVisible ? '1' : '0';
   treePoints.visible = treeParticlesVisible;
   ribbonPoints.visible = treeReveal > .01;
-  ribbonMaterial.opacity = (.77 + .13 * Math.sin(time * 1.7)) * treeReveal;
+  ribbonMaterial.opacity = (.46 + .10 * Math.sin(time * 1.7)) * treeReveal;
   branchLines.visible = treeVisible;
   treeDecorations.forEach(object => {
     if (state.charmPhase === 'formingTree') {
@@ -1646,6 +1705,14 @@ if (posePreview) {
   if (poseName === 'heart') textColors.set(heartColors);
   textPositionAttr.needsUpdate = true;
   textColorAttr.needsUpdate = true;
+} else if (phaseName === 'tree') {
+  // 开发用：?phase=tree 直接进入成品状态，方便调视觉
+  state.spread = 0;
+  state.spreadTarget = 0;
+  state.textProgress = 1;
+  state.charmPhase = 'tree';
+  $('#previewStatus').textContent = '圣诞树已成形';
+  setGestureText('捏合抽取照片 · 握拳聚合 · 张掌散开 · 指向环游');
 } else {
   applySpread(true);
   $('#previewStatus').textContent = '粒子雾已就绪';
