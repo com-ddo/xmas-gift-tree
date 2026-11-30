@@ -50,7 +50,7 @@ function resize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   const aspect = w / h;
-  const viewH = aspect < 0.8 ? 19.6 : (h < 650 ? 15 : 16);
+  const viewH = aspect < 0.8 ? 17.5 : (h < 650 ? 15 : 16);
   const viewW = viewH * aspect;
   camera.left = -viewW / 2;
   camera.right = viewW / 2;
@@ -277,16 +277,11 @@ const pointMaterial = new THREE.ShaderMaterial({
     attribute vec3 color;
     varying vec3 vColor;
     varying float vDepth;
-    varying float vHeight;
-    varying float vRadial;
     uniform float uPixelRatio;
     void main() {
       vColor = color;
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       float dist = -mv.z;
-      // 高度归一化（树高 11.7）与到中轴的距离，用来做明暗节奏
-      vHeight = clamp((position.y + 5.85) / 11.7, 0.0, 1.0);
-      vRadial = clamp(length(position.xz) / 3.9, 0.0, 1.0);
       // 正交相机没有透视，用与相机的距离伪造近大远小（相机 z=30，树半径 3.7）
       vDepth = clamp((34.0 - dist) / 7.6, 0.0, 1.0);
       float depthScale = 0.42 + vDepth * 0.95;
@@ -299,16 +294,11 @@ const pointMaterial = new THREE.ShaderMaterial({
     uniform float uOpacity;
     varying vec3 vColor;
     varying float vDepth;
-    varying float vHeight;
-    varying float vRadial;
     void main() {
       vec4 tex = texture2D(uMap, gl_PointCoord);
-      // 顶亮底沉：越往上越被星星照亮；外缘比内芯略亮，做出体积
-      float lit = 0.46 + 0.78 * pow(vHeight, 1.25);
-      float rim = 0.86 + 0.30 * vRadial;
-      float b = (0.70 + vDepth * 0.46) * lit * rim;
+      float b = 0.78 + vDepth * 0.52;
       vec3 col = vColor * b;
-      gl_FragColor = vec4(col, tex.a * uOpacity * (0.62 + vDepth * 0.30) * (0.72 + 0.28 * vHeight));
+      gl_FragColor = vec4(col, tex.a * uOpacity * (0.74 + vDepth * 0.26));
     }
   `,
   transparent: true,
@@ -675,52 +665,31 @@ function makeCardTexture(image, label) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 640;
   const ctx = c.getContext('2d');
-  // 深色相框 + 细金边，跟树上的灯色统一，不再是一张亮白的拍立得贴纸
-  ctx.fillStyle = 'rgba(150, 116, 62, .92)';
-  roundRect(ctx, 6, 6, 500, 628, 12);
+  ctx.fillStyle = '#ead7b8';
+  roundRect(ctx, 7, 7, 498, 626, 22);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(232, 205, 150, .95)'; ctx.lineWidth = 3;
-  roundRect(ctx, 12, 12, 488, 616, 9); ctx.stroke();
+  ctx.strokeStyle = '#c49b5b'; ctx.lineWidth = 5;
+  roundRect(ctx, 10, 10, 492, 620, 20); ctx.stroke();
   const x = 28, y = 28, w = 456, h = 520;
   const scale = Math.max(w / image.width, h / image.height);
   const sw = w / scale, sh = h / scale;
   const sx = (image.width - sw) / 2, sy = (image.height - sh) / 2;
   ctx.save(); roundRect(ctx, x, y, w, h, 12); ctx.clip();
-  ctx.filter = 'brightness(1.14) contrast(1.06) saturate(1.05)';
   ctx.drawImage(image, sx, sy, sw, sh, x, y, w, h);
-  ctx.filter = 'none';
   ctx.restore();
   const veil = ctx.createLinearGradient(0, 460, 0, 552);
   veil.addColorStop(0, 'rgba(36,22,15,0)'); veil.addColorStop(1, 'rgba(36,22,15,.3)');
   ctx.fillStyle = veil; ctx.fillRect(x, 450, w, 100);
-  ctx.fillStyle = 'rgba(58, 40, 20, .95)'; ctx.font = '600 21px Georgia, serif'; ctx.textAlign = 'center';
+  ctx.fillStyle = '#75522b'; ctx.font = '600 22px Georgia, serif'; ctx.textAlign = 'center';
   const caption = (label || 'OUR MEMORY').toUpperCase().slice(0, 23);
   ctx.fillText(caption, 256, 594);
-  for (const px of [19, 493]) {
-    ctx.beginPath(); ctx.arc(px, 320, 3.2, 0, Math.PI * 2); ctx.fillStyle = 'rgba(201, 164, 96, .7)'; ctx.fill();
+  for (const px of [23, 489]) {
+    ctx.beginPath(); ctx.arc(px, 320, 5, 0, Math.PI * 2); ctx.fillStyle = '#967044'; ctx.fill();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return tex;
-}
-let photoAlphaMap = null;
-function makePhotoAlphaMap() {
-  // 边缘羽化：中心的照片清楚，四周慢慢化进树里，替掉硬邦邦的相框边缘
-  const af = document.createElement('canvas');
-  af.width = 128; af.height = 160;
-  const ac = af.getContext('2d');
-  ac.translate(64, 80); ac.scale(.82, 1); ac.translate(-64, -80);
-  const g = ac.createRadialGradient(64, 80, 24, 64, 80, 84);
-  g.addColorStop(0, '#ffffff');
-  g.addColorStop(.74, '#ffffff');
-  g.addColorStop(.90, 'rgba(255,255,255,.78)');
-  g.addColorStop(1, '#000000');
-  ac.fillStyle = g;
-  ac.beginPath(); ac.arc(64, 80, 82, 0, Math.PI * 2); ac.fill();
-  const t = new THREE.CanvasTexture(af);
-  t.needsUpdate = true;
-  return t;
 }
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
@@ -728,22 +697,15 @@ function roundRect(ctx, x, y, w, h, r) {
 
 function createPhotoObject(image, name, id, blob) {
   const tex = makeCardTexture(image, name.replace(/\.[^.]+$/, ''));
-  photoAlphaMap = photoAlphaMap || makePhotoAlphaMap();
-  const material = new THREE.MeshBasicMaterial({ map: tex, alphaMap: photoAlphaMap, transparent: true, opacity: .97, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
-  const sprite = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
-  sprite.rotation.order = 'YXZ';
-  const scale = window.innerWidth / window.innerHeight < .8 ? 1.52 : 1.42;
+  const material = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: .98, depthTest: false, depthWrite: false });
+  const sprite = new THREE.Sprite(material);
+  const scale = window.innerWidth / window.innerHeight < .8 ? .68 : .76;
   sprite.scale.set(scale * .79, scale, 1);
   const t = .16 + (photoObjects.length % 9) / 10;
   const a = -1.15 + (photoObjects.length % 5) * .5;
   const r = MAX_R * (1 - t) * .88;
   sprite.position.set(Math.sin(a) * r, (t - .5) * HEIGHT, Math.cos(a) * r + .28);
-  // 种子只能用序号：id 是 "bundled-1" 这种字符串，拿去做乘法会得到 NaN，照片整张消失
-  const seed = photoObjects.length;
-  sprite.userData = { photoId: id, basePosition: sprite.position.clone(), baseScale: sprite.scale.clone(), selected: false, targetOpacity: .98, name,
-    beltT: ((seed * 7919) % 13) / 12 * .84 + .08,
-    rJitter: ((seed * 37) % 11) / 10 * 1.6 - .45,
-    aJitter: ((seed * 53) % 9) / 8 * .90 - .45 };
+  sprite.userData = { photoId: id, basePosition: sprite.position.clone(), baseScale: sprite.scale.clone(), selected: false, targetOpacity: .98, name };
   tree.add(sprite);
   photoObjects.push(sprite);
   memories.push({ id, name, blob });
@@ -796,7 +758,6 @@ function tickPhotos(dt, time, photosVisible) {
   const fz = 5.2;
   const fw = portrait ? 2.65 / tree.scale.x : 3.3;
   const fh = portrait ? 3.3 / tree.scale.y : 4.12;
-  if (phaseName === 'tree') photoBelt.align = 1;   // 调试入口：照片直接到位
   photoBelt.align = Math.min(1, photoBelt.align + dt / 2);
   const align = beltEase(photoBelt.align);
   const kickStep = Math.min(dt, photoBelt.kick);
@@ -813,41 +774,29 @@ function tickPhotos(dt, time, photosVisible) {
     const active = i === photoBelt.shown;
     p.visible = photosVisible;
     const k = d.beltK = Math.max(0, Math.min(1, (d.beltK || 0) + dt * (active ? 1 / .92 : -1 / .72)));
-    // 每张照片在槽位附近轻轻摆动，避免整圈像传送带一样机械平移
-    const sway = Math.sin(time * .34 + i * 1.73) * .085 + Math.sin(time * .21 + i * .91) * .05;
-    const a = beltSlot(i, n) + (d.aJitter || 0) + sway * align;
+    const a = beltSlot(i, n);
     const f = front + Math.PI * 2 * (d.beltTurn || 0);
     const b = a + (f - a) * beltEase(k / .72);
     const h = beltEase((k - .55) / .45);
     const lift = Math.sin(Math.PI * k);
-    // 照片挂在锥面上，不是浮在树外的圆柱上：越靠树尖半径越小、相框也越小
-    const tt = Math.max(.08, Math.min(.95, d.beltT != null ? d.beltT : d.basePosition.y / HEIGHT + .5));
-    const cone = (MAX_R * (1 - tt) * .96 + .34) * (portrait ? .80 : 1);
-    const r = cone + .22 + .16 * Math.hypot(s.x, s.y) + .42 * lift + (d.rJitter || 0) * align;
+    const r = MAX_R + .5 * Math.hypot(s.x, s.y) + .18 + .48 * lift;
     const bx = r * Math.cos(b);
     const bz = r * Math.sin(b);
     const px = d.basePosition.x + (bx - d.basePosition.x) * align;
     const pz = d.basePosition.z + (bz - d.basePosition.z) * align;
-    const py = d.basePosition.y + .30 * lift * align;
+    const py = d.basePosition.y + .38 * lift * align;
     p.position.set(
       (1 - h) * px + h * (fx * cw - fz * sw),
       (1 - h) * py + h * fy,
       (1 - h) * pz + h * (fx * sw + fz * cw)
     );
     const zoom = beltEase((k - .22) / .78);
-    const ttSize = Math.max(.08, Math.min(.95, d.basePosition.y / HEIGHT + .5));
-    const sizeK = .88 + .34 * (1 - ttSize);       // 尺寸按原始高度：树上小、树下大，不跟着打散的挂点缩水
-    const sx = s.x * sizeK, sy = s.y * sizeK;
-    p.scale.set(sx + (fw - sx) * zoom, sy + (fh - sy) * zoom, s.z);
-    const face = beltEase((Math.cos(b - front) - .45) / .32) * align;
+    p.scale.set(s.x + (fw - s.x) * zoom, s.y + (fh - s.y) * zoom, s.z);
+    const face = align < .3 ? 1 : beltEase((Math.cos(b - front) + .18) / .46);
     const dim = photoBelt.shown < 0 || active ? 1 : .082 + .918 * beltEase(k);
     p.material.opacity = .98 * face * dim;
     p.renderOrder = active ? 32 : k > 0 ? 31 : 10;
-    // 不是永远正对镜头的贴纸：主要贴着树的法线，只朝相机偏一部分，转到侧面会自然变窄
-    const normalYaw = Math.PI / 2 - b;
-    const wantYaw = Math.atan2(Math.sin(normalYaw), Math.cos(normalYaw));
-    p.rotation.y = active ? 0 : wantYaw * .58;
-    p.rotation.z = active ? 0 : Math.sin(time * .7 + i) * .025;
+    p.material.rotation = active ? 0 : Math.sin(time * .7 + i) * .025;
   }
 }
 function focusPhoto(index = state.selectedPhoto) {
@@ -1716,7 +1665,7 @@ function animate() {
   }
   inkU.t.value += delta;
   inkU.reveal.value = treeReveal;
-  if ((state.charmPhase === 'tree' || phaseName === 'tree') && photoObjects.length) {
+  if (state.charmPhase === 'tree' && photoObjects.length) {
     tickPhotos(delta, time, photosVisible);
   } else {
     photoBelt.shown = -1;
@@ -1762,7 +1711,6 @@ if (posePreview) {
   state.spreadTarget = 0;
   state.textProgress = 1;
   state.charmPhase = 'tree';
-  photoBelt.align = 1;   // 调试入口直接给出照片已就位的状态
   $('#previewStatus').textContent = '圣诞树已成形';
   setGestureText('捏合抽取照片 · 握拳聚合 · 张掌散开 · 指向环游');
 } else {
@@ -1771,22 +1719,3 @@ if (posePreview) {
   setGestureText('粒子雾已散开 · 单击组成英文祝福');
 }
 animate();
-
-// 调试出口（临时）：看照片当前的可见性、位置、缩放
-window.__dbgPhotos = () => photoObjects.map((p, i) => ({
-  i, vis: p.visible, op: +p.material.opacity.toFixed(3),
-  pos: p.position.toArray().map(v => +v.toFixed(2)),
-  scl: p.scale.toArray().map(v => +v.toFixed(3)),
-  rotY: +p.rotation.y.toFixed(2)
-}));
-window.__dbgTitle = () => { document.title = 'ch=' + state.charmPhase + ' align=' + photoBelt.align.toFixed(3) + ' n=' + photoObjects.length + ' op0=' + (photoObjects[0] ? photoObjects[0].material.opacity.toFixed(3) : '-'); };
-window.__dbgBelt = () => ({ phase: state.charmPhase, align: photoBelt.align, phase: +photoBelt.phase.toFixed(2), shown: photoBelt.shown, front: +beltFront().toFixed(2), viewH: camera.top * 2, viewW: (camera.right - camera.left) });
-window.setTimeout(() => {
-  try {
-    const pre = document.createElement('pre');
-    pre.id = 'dbgout';
-    pre.textContent = JSON.stringify({ belt: window.__dbgBelt(), photos: window.__dbgPhotos() });
-    document.body.appendChild(pre);
-  } catch (e) { document.title = 'DBGERR ' + e.message; }
-  window.__dbgTitle && window.__dbgTitle();
-}, 5000);
