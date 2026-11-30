@@ -20,7 +20,7 @@ scene.add(world);
 
 const poseName = new URLSearchParams(location.search).get('pose');
 const posePreview = ['blessing', 'heart'].includes(poseName);
-const state = { spread: 1, spreadTarget: 1, textProgress: 0, fireworkProgress: 1, charmPhase: 'scattered', treeRevealFromHeart: false, photoFocus: false, selectedPhoto: 0, gesture: 'none', cameraOn: false, handX: .5, handY: .5, handSeen: false, dragging: false, pointerMoved: false, photoOrbit: false, photoOrbitProgress: 0 };
+const state = { spread: 1, spreadTarget: 1, textProgress: 0, fireworkProgress: 1, charmPhase: 'scattered', treeRevealFromHeart: false, photoFocus: false, selectedPhoto: 0, gesture: 'none', cameraOn: false, handX: .5, handY: .5, handSeen: false, dragging: false, pointerMoved: false, photoAlign: 0 };
 let textAnchorX = 0;
 let handLandmarker = null;
 let stream = null;
@@ -138,6 +138,11 @@ const MAX_R = 3.7;
 const orbitTarget = new THREE.Vector3();
 const orbitBlend = new THREE.Vector3();
 const focusScale = new THREE.Vector3();
+const photoBelt = { phase: 0, kick: 0, shown: -1, align: 0 };
+const beltEase = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+const beltSlot = (i, n) => photoBelt.phase + Math.PI * 2 * i / n;
+const beltFront = () => Math.PI / 2 + tree.rotation.y;
+const beltBranch = (i, n) => Math.round((beltSlot(i, n) - beltFront()) / (Math.PI * 2));
 const PARTICLES = 33000;
 const home = new Float32Array(PARTICLES * 3);
 const scatter = new Float32Array(PARTICLES * 3);
@@ -483,6 +488,23 @@ treeDecorations.forEach(object => {
 });
 
 const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color: '#ffca75', transparent: true, opacity: .7, depthWrite: false, blending: THREE.AdditiveBlending }));
+const inkU = { t: { value: 0 }, hit: { value: -10 }, angle: { value: 0 }, reveal: { value: 0 } };
+const inkMaterial = new THREE.ShaderMaterial({
+  uniforms: inkU, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: 'varying vec2 v; void main(){ v = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: 'varying vec2 v; uniform float t; uniform float hit; uniform float angle; uniform float reveal;' +
+    ' void main(){ float a = atan(v.y, v.x); float age = max(0., t - hit);' +
+    ' float idle = smoothstep(-.15, .8, cos(3. * a - .55 * t + .7 * sin(a)));' +
+    ' float wave = exp(-12. * (1. - cos(a - angle - 3.5 * age))) * (1. - smoothstep(.12, .9, age));' +
+    ' gl_FragColor = vec4(mix(vec3(.64, .75, .78), vec3(1., .85, .68), wave), reveal * (.025 + .24 * idle + .68 * wave)); }'
+});
+for (let j = 0; j < 2; j++) {
+  const rr = MAX_R * (1.12 + .07 * j);
+  const band = new THREE.Mesh(new THREE.RingGeometry(rr, rr + .034, 192), inkMaterial);
+  band.rotation.x = Math.PI * (.44 + .025 * j);
+  band.position.y = HEIGHT * (-.18 + .055 * j);
+  tree.add(band);
+}
 halo.position.set(0, HEIGHT * .5 + .25, 0);
 halo.scale.set(3.0, 3.0, 1);
 tree.add(halo);
@@ -638,8 +660,89 @@ function updatePhotoUI() {
   $('#photoIndex').textContent = n ? `NO. ${String(state.selectedPhoto + 1).padStart(2, '0')} / ${String(n).padStart(2, '0')}` : 'NO. 00';
   $('#photoName').textContent = n ? photoObjects[state.selectedPhoto]?.userData.name.replace(/\.[^.]+$/, '') : '星光正为你亮起';
 }
+function showPhoto(index) {
+  const n = photoObjects.length;
+  if (!n) { photoBelt.shown = -1; state.photoFocus = false; return; }
+  if (index >= n || index < 0) {
+    photoBelt.shown = -1;
+    state.photoFocus = false;
+    inkU.hit.value = -1e3;
+    return;
+  }
+  photoBelt.shown = index;
+  state.photoFocus = true;
+  state.selectedPhoto = index;
+  const p = photoObjects[index];
+  p.userData.beltTurn = beltBranch(index, n);
+  photoObjects.forEach((q, i) => { q.userData.selected = i === index; });
+  inkU.angle.value = beltSlot(index, n);
+  inkU.hit.value = inkU.t.value;
+  updatePhotoUI();
+}
+function nearestFrontPhoto() {
+  const n = photoObjects.length;
+  if (!n) return -1;
+  const front = beltFront();
+  let best = 0;
+  let bestD = 1e9;
+  for (let i = 0; i < n; i++) {
+    let dd = ((beltSlot(i, n) - front) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+    if (Math.abs(dd) < bestD) { bestD = Math.abs(dd); best = i; }
+  }
+  return best;
+}
+function tickPhotos(dt, time, photosVisible) {
+  const n = photoObjects.length;
+  const portrait = window.innerWidth / window.innerHeight < .8;
+  const fx = portrait ? 1.15 / tree.scale.x : -4.1;
+  const fy = portrait ? -2.75 : .2;
+  const fz = 5.2;
+  const fw = portrait ? 2.65 / tree.scale.x : 3.3;
+  const fh = portrait ? 3.3 / tree.scale.y : 4.12;
+  photoBelt.align = Math.min(1, photoBelt.align + dt / 2);
+  const align = beltEase(photoBelt.align);
+  const kickStep = Math.min(dt, photoBelt.kick);
+  photoBelt.phase += .085 * dt + Math.PI * 2 * kickStep / 3.6;
+  photoBelt.kick -= kickStep;
+  const yaw = tree.rotation.y;
+  const cw = Math.cos(yaw);
+  const sw = Math.sin(yaw);
+  const front = beltFront();
+  for (let i = 0; i < n; i++) {
+    const p = photoObjects[i];
+    const d = p.userData;
+    const s = d.baseScale;
+    const active = i === photoBelt.shown;
+    p.visible = photosVisible;
+    const k = d.beltK = Math.max(0, Math.min(1, (d.beltK || 0) + dt * (active ? 1 / .92 : -1 / .72)));
+    const a = beltSlot(i, n);
+    const f = front + Math.PI * 2 * (d.beltTurn || 0);
+    const b = a + (f - a) * beltEase(k / .72);
+    const h = beltEase((k - .55) / .45);
+    const lift = Math.sin(Math.PI * k);
+    const r = MAX_R + .5 * Math.hypot(s.x, s.y) + .18 + .48 * lift;
+    const bx = r * Math.cos(b);
+    const bz = r * Math.sin(b);
+    const px = d.basePosition.x + (bx - d.basePosition.x) * align;
+    const pz = d.basePosition.z + (bz - d.basePosition.z) * align;
+    const py = d.basePosition.y + .38 * lift * align;
+    p.position.set(
+      (1 - h) * px + h * (fx * cw - fz * sw),
+      (1 - h) * py + h * fy,
+      (1 - h) * pz + h * (fx * sw + fz * cw)
+    );
+    const zoom = beltEase((k - .22) / .78);
+    p.scale.set(s.x + (fw - s.x) * zoom, s.y + (fh - s.y) * zoom, s.z);
+    const face = align < .3 ? 1 : beltEase((Math.cos(b - front) + .18) / .46);
+    const dim = photoBelt.shown < 0 || active ? 1 : .082 + .918 * beltEase(k);
+    p.material.opacity = .98 * face * dim;
+    p.renderOrder = active ? 32 : k > 0 ? 31 : 10;
+    p.material.rotation = active ? 0 : Math.sin(time * .7 + i) * .025;
+  }
+}
 function focusPhoto(index = state.selectedPhoto) {
   if (!photoObjects.length) { showToast('先加入一张你们的照片吧'); return; }
+  if (state.charmPhase === 'tree') { showPhoto((index + photoObjects.length) % photoObjects.length); return; }
   state.selectedPhoto = (index + photoObjects.length) % photoObjects.length;
   state.photoFocus = true;
   state.spreadTarget = 0;
@@ -650,6 +753,7 @@ function focusPhoto(index = state.selectedPhoto) {
   updatePhotoUI();
 }
 function dismissFocus() {
+  if (state.charmPhase === 'tree') { showPhoto(-1); return; }
   state.photoFocus = false;
   photoObjects.forEach((p) => { p.userData.selected = false; p.userData.targetOpacity = .98; });
 }
@@ -774,6 +878,11 @@ function beginHeartCharm() {
   showToast('Merry Christmas 正在化作爱心');
 }
 function launchTreeReveal() {
+  photoBelt.align = 0;
+  photoBelt.phase = 0;
+  photoBelt.shown = -1;
+  photoBelt.kick = 0;
+  photoObjects.forEach((p) => { p.userData.beltK = 0; p.userData.beltTurn = 0; });
   state.treeRevealFromHeart = ['heart', 'formingHeart'].includes(state.charmPhase);
   state.charmPhase = 'formingTree';
   state.textProgress = 0;
@@ -1152,13 +1261,19 @@ function actOnGesture(g) {
     gestureState.lastActionTime.open = now
   }
   if (g === 'pinch') {
-    advanceScene()
+    if (state.charmPhase !== 'tree') {
+      advanceScene()
+    } else if (photoObjects.length) {
+      const total = photoObjects.length
+      if (photoBelt.shown < 0) showPhoto(nearestFrontPhoto())
+      else if (photoBelt.shown >= total - 1) showPhoto(-1)
+      else showPhoto(photoBelt.shown + 1)
+    }
     gestureState.lastActionTime.pinch = now
   }
   if (g === 'point') {
-    if (!state.photoOrbit) {
-      state.photoOrbit = true
-      state.photoOrbitProgress = 0
+    if (state.charmPhase === 'tree' && photoBelt.shown < 0 && photoBelt.kick <= 0) {
+      photoBelt.kick = 3.6
       gestureState.lastActionTime.point = now
     }
   }
@@ -1489,53 +1604,31 @@ function animate() {
   for (let i = 0; i < presents.length; i++) {
     presents[i].rotation.y = Math.sin(time * .32 + i * 1.7) * .045;
   }
-  if (state.photoOrbit) {
-    state.photoOrbitProgress += delta * .28;
-    if (state.photoOrbitProgress >= 1) {
-      state.photoOrbit = false;
-      state.photoOrbitProgress = 0;
-    }
-  }
-  for (let i = 0; i < photoObjects.length; i++) {
-    const p = photoObjects[i];
-    p.visible = photosVisible;
-    const focus = state.photoFocus && i === state.selectedPhoto;
-    p.renderOrder = focus ? 20 : 0;
-    const portrait = window.innerWidth / window.innerHeight < .8;
-    const inOrbit = state.photoOrbit && !focus;
-    let targetPos;
-    let targetScale;
-    let lift = 0;
-    if (inOrbit) {
-      const offset = i / photoObjects.length;
-      const stagger = offset * .15;
-      const localT = Math.min(1, Math.max(0, (state.photoOrbitProgress - stagger) / (1 - stagger)));
-      const sweep = localT < .5
-        ? 2 * localT * localT
-        : 1 - Math.pow(-2 * localT + 2, 2) / 2;
-      lift = Math.sin(localT * Math.PI);
-      const a = offset * Math.PI * 2 + sweep * Math.PI * 2;
-      const r = 2.6 + Math.sin(offset * 11) * .55 + lift * 1.35;
-      const y = p.userData.basePosition.y + lift * (1.1 + Math.cos(offset * 5) * .45);
-      orbitTarget.set(Math.sin(a) * r, Math.max(-4.2, Math.min(6.2, y)), Math.cos(a) * r);
-      orbitBlend.copy(p.userData.basePosition).lerp(orbitTarget, lift);
-      targetPos = orbitBlend;
-      p.material.opacity = .98 - lift * .12;
-    } else {
-      targetPos = focus
+  inkU.t.value += delta;
+  inkU.reveal.value = treeReveal;
+  if (state.charmPhase === 'tree' && photoObjects.length) {
+    tickPhotos(delta, time, photosVisible);
+  } else {
+    photoBelt.shown = -1;
+    photoBelt.align = 0;
+    photoBelt.kick = 0;
+    for (let i = 0; i < photoObjects.length; i++) {
+      const p = photoObjects[i];
+      p.visible = photosVisible;
+      const focus = state.photoFocus && i === state.selectedPhoto;
+      p.renderOrder = focus ? 20 : 0;
+      const portrait = window.innerWidth / window.innerHeight < .8;
+      const targetPos = focus
         ? orbitTarget.set(portrait ? 1.15 / tree.scale.x : -4.1, portrait ? -2.75 : .2, 5.2)
         : p.userData.basePosition;
-      p.material.opacity += (p.userData.targetOpacity - p.material.opacity) * (1 - Math.exp(-delta * 6));
+      p.position.lerp(targetPos, 1 - Math.exp(-delta * (focus ? 5.5 : 6)));
+      const targetScale = focus
+        ? focusScale.set(portrait ? 2.65 / tree.scale.x : 3.3, portrait ? 3.3 / tree.scale.y : 4.12, 1)
+        : focusScale.copy(p.userData.baseScale);
+      p.scale.lerp(targetScale, 1 - Math.exp(-delta * 6));
+      p.material.opacity += ((focus ? 1 : p.userData.targetOpacity) - p.material.opacity) * (1 - Math.exp(-delta * 6));
+      p.material.rotation = focus ? 0 : Math.sin(time * .7 + i) * .025;
     }
-    p.position.lerp(targetPos, 1 - Math.exp(-delta * (focus ? 5.5 : 6)));
-    if (focus) {
-      targetScale = focusScale.set(portrait ? 2.65 / tree.scale.x : 3.3, portrait ? 3.3 / tree.scale.y : 4.12, 1);
-    } else {
-      targetScale = focusScale.copy(p.userData.baseScale);
-      if (inOrbit) targetScale.multiplyScalar(1 - lift * .2);
-    }
-    p.scale.lerp(targetScale, 1 - Math.exp(-delta * 6));
-    p.material.rotation = focus ? 0 : Math.sin(time * .7 + i) * .025;
   }
   const stars = scene.userData.stars;
   stars.rotation.y = time * .002;
