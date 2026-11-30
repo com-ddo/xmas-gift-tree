@@ -210,6 +210,68 @@ const snowField = new THREE.Points(snowGeo, snowMaterial);
 snowField.renderOrder = 5;
 scene.add(snowField);
 
+// ── 前景虚焦雪花：贴在镜头前的一层，制造景深 ──
+const FOREGROUND_FLAKES = window.innerWidth < 760 ? 8 : 12;
+const fgPositions = new Float32Array(FOREGROUND_FLAKES * 3);
+const fgSpeeds = new Float32Array(FOREGROUND_FLAKES);
+const fgPhases = new Float32Array(FOREGROUND_FLAKES);
+for (let i = 0; i < FOREGROUND_FLAKES; i++) {
+  const j = i * 3;
+  fgPositions[j] = camera.left + rand() * (camera.right - camera.left);
+  fgPositions[j + 1] = camera.bottom + rand() * (camera.top - camera.bottom);
+  fgPositions[j + 2] = 18 + rand() * 6;      // 比相机(30)近，比树近
+  fgSpeeds[i] = .10 + rand() * .22;
+  fgPhases[i] = rand() * Math.PI * 2;
+}
+const fgGeo = new THREE.BufferGeometry();
+const fgAttr = new THREE.BufferAttribute(fgPositions, 3);
+fgAttr.setUsage(THREE.DynamicDrawUsage);
+fgGeo.setAttribute('position', fgAttr);
+const fgCanvas = document.createElement('canvas');
+fgCanvas.width = fgCanvas.height = 64;
+const fgCtx = fgCanvas.getContext('2d');
+const fgGrad = fgCtx.createRadialGradient(32, 32, 1, 32, 32, 31);
+fgGrad.addColorStop(0, 'rgba(255,252,244,.92)');
+fgGrad.addColorStop(.42, 'rgba(255,248,235,.42)');
+fgGrad.addColorStop(1, 'rgba(255,245,230,0)');
+fgCtx.fillStyle = fgGrad;
+fgCtx.beginPath(); fgCtx.arc(32, 32, 31, 0, Math.PI * 2); fgCtx.fill();
+const fgTexture = new THREE.CanvasTexture(fgCanvas);
+const fgMaterial = new THREE.PointsMaterial({
+  map: fgTexture, color: '#fff4e2', size: 30, transparent: true,
+  opacity: .19, depthWrite: false, sizeAttenuation: false, blending: THREE.AdditiveBlending
+});
+const fgField = new THREE.Points(fgGeo, fgMaterial);
+fgField.renderOrder = 40;
+scene.add(fgField);
+
+// ── 中景松林剪影：主树两侧各三棵，用层叠锥体，越远越矮越暗 ──
+const backdrop = new THREE.Group();
+const backdropSpecs = [
+  [-4.55, -3.0, -17, 5.6, .50],
+  [-5.45, -3.6, -25, 4.6, .34],
+  [-3.85, -2.2, -31, 3.9, .24],
+  [4.65, -3.1, -16, 6.0, .52],
+  [5.55, -3.8, -24, 4.8, .36],
+  [3.75, -2.0, -30, 3.7, .22]
+];
+for (const [bx, by, bz, bh, ba] of backdropSpecs) {
+  const treeGroup = new THREE.Group();
+  const silhouetteMat = new THREE.MeshBasicMaterial({ color: '#17362a', transparent: true, opacity: ba, depthWrite: false });
+  for (let layer = 0; layer < 3; layer++) {
+    const coneW = 1.30 - layer * .34;
+    const coneH = 2.55 - layer * .45;
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(coneW, coneH, 10), silhouetteMat);
+    cone.position.y = layer * 1.12 - bh * .46;
+    treeGroup.add(cone);
+  }
+  treeGroup.position.set(bx, by, bz);
+  treeGroup.scale.setScalar(bh / 4.2);
+  backdrop.add(treeGroup);
+}
+backdrop.renderOrder = 1;
+scene.add(backdrop);
+
 function setParticle(i, x, y, z, color, size) {
   const j = i * 3;
   home[j] = x; home[j + 1] = y; home[j + 2] = z;
@@ -1659,6 +1721,16 @@ function animate() {
     }
   }
   snowPositionAttr.needsUpdate = true;
+  for (let i = 0; i < FOREGROUND_FLAKES; i++) {
+    const j = i * 3;
+    fgPositions[j + 1] -= fgSpeeds[i] * delta;
+    fgPositions[j] += Math.sin(time * .22 + fgPhases[i]) * .004;
+    if (fgPositions[j + 1] < camera.bottom - 1.2) {
+      fgPositions[j + 1] = camera.top + 1.2;
+      fgPositions[j] = camera.left + rand() * (camera.right - camera.left);
+    }
+  }
+  fgAttr.needsUpdate = true;
   snowMaterial.opacity = .62 + .12 * Math.sin(time * .8) + (state.charmPhase === 'formingTree' ? .18 : 0);
   for (let i = 0; i < presents.length; i++) {
     presents[i].rotation.y = Math.sin(time * .32 + i * 1.7) * .045;
