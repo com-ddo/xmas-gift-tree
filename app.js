@@ -788,11 +788,11 @@ function nearestFrontPhoto() {
 function tickPhotos(dt, time, photosVisible) {
   const n = photoObjects.length;
   const portrait = window.innerWidth / window.innerHeight < .8;
-  const fx = portrait ? -3.05 / tree.scale.x : -5.85;
+  const fx = portrait ? -3.55 / tree.scale.x : -8.30;
   const fy = portrait ? -2.15 : .25;
   const fz = 5.2;
-  const fw = portrait ? 2.55 / tree.scale.x : 3.42;
-  const fh = portrait ? 3.18 / tree.scale.y : 4.27;
+  const fw = portrait ? 2.90 / tree.scale.x : 3.92;
+  const fh = portrait ? 3.62 / tree.scale.y : 4.90;
   photoBelt.align = Math.min(1, photoBelt.align + dt / 2);
   const align = beltEase(photoBelt.align);
   const kickStep = Math.min(dt, photoBelt.kick);
