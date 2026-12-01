@@ -1821,7 +1821,7 @@ animate();
   let alphaTarget = 1;
   function syncPhase() {
     const p = state.charmPhase;
-    alphaTarget = (p === 'formingTree' || p === 'formingGreeting' || p === 'formingHeart') ? 0 : 1;
+    alphaTarget = (p === 'formingTree' || p === 'formingGreeting' || p === 'formingHeart') ? 0 : (p === 'tree' ? 1 : .55);
   }
   (function tick() {
     syncPhase();
@@ -1830,4 +1830,22 @@ animate();
     draw();
     setTimeout(tick, 50);
   })();
+})();
+
+// ── 文字与代码雨交替：树成形时寄语淡出，成形后代码雨才落下来 ──
+(function syncCopyAndRain() {
+  const dedication = document.querySelector('.dedication');
+  if (!dedication) return;
+  let copyAlpha = 1;
+  function step() {
+    const p = state.charmPhase;
+    const restState = (p === 'idle' || p === 'scattered');
+    const target = restState ? 1 : 0;
+    copyAlpha += (target - copyAlpha) * 0.045;
+    dedication.style.opacity = copyAlpha.toFixed(3);
+    dedication.style.transform = 'translateY(' + ((1 - copyAlpha) * -6).toFixed(2) + 'px)';
+    dedication.style.pointerEvents = copyAlpha < 0.15 ? 'none' : '';
+    requestAnimationFrame(step);
+  }
+  step();
 })();
