@@ -245,33 +245,6 @@ const fgField = new THREE.Points(fgGeo, fgMaterial);
 fgField.renderOrder = 40;
 scene.add(fgField);
 
-// ── 中景松林剪影：主树两侧各三棵，用层叠锥体，越远越矮越暗 ──
-const backdrop = new THREE.Group();
-const backdropSpecs = [
-  [-4.55, -3.0, -17, 5.6, .50],
-  [-5.45, -3.6, -25, 4.6, .34],
-  [-3.85, -2.2, -31, 3.9, .24],
-  [4.65, -3.1, -16, 6.0, .52],
-  [5.55, -3.8, -24, 4.8, .36],
-  [3.75, -2.0, -30, 3.7, .22]
-];
-for (const [bx, by, bz, bh, ba] of backdropSpecs) {
-  const treeGroup = new THREE.Group();
-  const silhouetteMat = new THREE.MeshBasicMaterial({ color: '#17362a', transparent: true, opacity: ba, depthWrite: false });
-  for (let layer = 0; layer < 3; layer++) {
-    const coneW = 1.30 - layer * .34;
-    const coneH = 2.55 - layer * .45;
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(coneW, coneH, 10), silhouetteMat);
-    cone.position.y = layer * 1.12 - bh * .46;
-    treeGroup.add(cone);
-  }
-  treeGroup.position.set(bx, by, bz);
-  treeGroup.scale.setScalar(bh / 4.2);
-  backdrop.add(treeGroup);
-}
-backdrop.renderOrder = 1;
-scene.add(backdrop);
-
 function setParticle(i, x, y, z, color, size) {
   const j = i * 3;
   home[j] = x; home[j + 1] = y; home[j + 2] = z;
@@ -1791,3 +1764,58 @@ if (posePreview) {
   setGestureText('粒子雾已散开 · 单击组成英文祝福');
 }
 animate();
+
+// ── 左侧代码雨：HTML 层 2D canvas，暖金系，越靠左越淡，不碰 3D 场景 ──
+(function initCodeRain() {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.style.cssText = 'position:fixed;top:0;left:0;z-index:1;pointer-events:none;mix-blend-mode:screen;' + '-webkit-mask-image:linear-gradient(to right,rgba(0,0,0,.30) 0%,rgba(0,0,0,.72) 38%,rgba(0,0,0,.86) 62%,rgba(0,0,0,0) 100%);' + 'mask-image:linear-gradient(to right,rgba(0,0,0,.30) 0%,rgba(0,0,0,.72) 38%,rgba(0,0,0,.86) 62%,rgba(0,0,0,0) 100%);';
+  document.body.appendChild(canvas);
+  const W = Math.round(window.innerWidth * 0.46);
+  const H = window.innerHeight;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const CHARS = '0123456789ABCDEFア イウエオラン';
+  const COL_W = 23, FONT_SIZE = 13;
+  ctx.font = FONT_SIZE + 'px "Courier New", monospace';
+  const cols = Math.floor(W / COL_W);
+  const state = [];
+  for (let i = 0; i < cols; i++) {
+    state.push({
+      y: -Math.floor(Math.random() * H / FONT_SIZE),
+      trail: 16 + Math.floor(Math.random() * 9),
+      green: Math.random() < 0.22,
+      chars: Array.from({ length: 40 }, () => CHARS[Math.floor(Math.random() * CHARS.length)])
+    });
+  }
+  function draw() {
+    ctx.fillStyle = 'rgba(5, 5, 9, 0.18)';
+    ctx.fillRect(0, 0, W, H);
+    for (let ci = 0; ci < state.length; ci++) {
+      const col = state[ci];
+      const x = ci * COL_W;
+      const hFade = Math.pow(x / W, 1.8);
+      for (let k = 0; k < col.trail; k++) {
+        const row = col.y - k;
+        if (row < 0) continue;
+        const py = row * FONT_SIZE;
+        if (py > H) continue;
+        const tFade = (1 - k / col.trail) * 0.24 * hFade;
+        if (k === 0) ctx.fillStyle = 'rgba(240, 223, 160, ' + Math.min(tFade * 1.8, 0.9) + ')';
+        else if (col.green) ctx.fillStyle = 'rgba(80, 160, 80, ' + tFade + ')';
+        else ctx.fillStyle = 'rgba(180, 140, 60, ' + tFade + ')';
+        ctx.fillText(col.chars[(row + 40) % 40], x, py);
+      }
+      col.y += 1;
+      if (col.y * FONT_SIZE > H + col.trail * FONT_SIZE) {
+        col.y = -Math.floor(Math.random() * 10);
+        col.green = Math.random() < 0.22;
+      }
+    }
+  }
+  (function tick() { draw(); setTimeout(tick, 50); })();
+})();
