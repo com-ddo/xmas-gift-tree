@@ -1780,7 +1780,7 @@ animate();
   canvas.height = H;
   const ctx = canvas.getContext('2d');
   const CHARS = '0123456789ABCDEFア イウエオラン';
-  const COL_W = 23, FONT_SIZE = 13;
+  const COL_W = 17, FONT_SIZE = 14;
   ctx.font = FONT_SIZE + 'px "Courier New", monospace';
   const cols = Math.floor(W / COL_W);
   const state = [];
@@ -1804,7 +1804,7 @@ animate();
         if (row < 0) continue;
         const py = row * FONT_SIZE;
         if (py > H) continue;
-        const tFade = (1 - k / col.trail) * 0.24 * hFade;
+        const tFade = (1 - k / col.trail) * 0.36 * hFade;
         if (k === 0) ctx.fillStyle = 'rgba(240, 223, 160, ' + Math.min(tFade * 1.8, 0.9) + ')';
         else if (col.green) ctx.fillStyle = 'rgba(80, 160, 80, ' + tFade + ')';
         else ctx.fillStyle = 'rgba(180, 140, 60, ' + tFade + ')';
@@ -1817,5 +1817,17 @@ animate();
       }
     }
   }
-  (function tick() { draw(); setTimeout(tick, 50); })();
+  let alphaCur = 0;           // 从 0 开始，让代码雨先自己浮上来
+  let alphaTarget = 1;
+  function syncPhase() {
+    const p = state.charmPhase;
+    alphaTarget = (p === 'formingTree' || p === 'formingGreeting' || p === 'formingHeart') ? 0 : 1;
+  }
+  (function tick() {
+    syncPhase();
+    alphaCur += (alphaTarget - alphaCur) * 0.025;
+    canvas.style.opacity = alphaCur.toFixed(3);
+    draw();
+    setTimeout(tick, 50);
+  })();
 })();
