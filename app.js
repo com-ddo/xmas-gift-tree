@@ -788,7 +788,7 @@ function nearestFrontPhoto() {
 function tickPhotos(dt, time, photosVisible) {
   const n = photoObjects.length;
   const portrait = window.innerWidth / window.innerHeight < .8;
-  const fx = portrait ? -3.20 / tree.scale.x : -7.30;
+  const fx = portrait ? -2.95 / tree.scale.x : -6.55;
   const fy = portrait ? -2.15 : .25;
   const fz = 5.2;
   const fw = portrait ? 2.90 / tree.scale.x : 3.92;
