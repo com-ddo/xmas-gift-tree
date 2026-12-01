@@ -1757,6 +1757,16 @@ if (posePreview) {
   state.textProgress = 1;
   state.charmPhase = 'tree';
   $('#previewStatus').textContent = '圣诞树已成形';
+  const devPhoto = new URLSearchParams(location.search).get('photo');
+  if (devPhoto !== null) {
+    const di = Math.max(0, Math.min(99, parseInt(devPhoto, 10) || 0));
+    setTimeout(() => {
+      photoBelt.align = 1;
+      showPhoto(di);
+      const tgt = photoObjects[di];
+      if (tgt && tgt.userData) tgt.userData.beltK = 1;
+    }, 900);
+  }
   setGestureText('捏合抽取照片 · 握拳聚合 · 张掌散开 · 指向环游');
 } else {
   applySpread(true);
